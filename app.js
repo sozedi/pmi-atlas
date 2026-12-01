@@ -15,33 +15,46 @@ let state = {
   includeRefs: false,
   market: "USD",
   query: "",
-  selectedId: PRODUCTS[0].id, // First alphabetical product (no PMi default privilege)
+  selectedId: null, // Canvas-First: Dossier collapsed by default
+  mobileQuad: "q_br",
   compareIds: [],
   sortKey: "name",
   sortDir: 1,
   lang: "zh",
-  sound: false
+  sound: false,
+  hasEntered: false,
+  panX: 0,
+  panY: 0,
+  zoom: 1
 };
 
-/* Subtle harmonic interaction sound */
+/* Refined dual-harmonic Web Audio micro-feedback (default Off) */
 let audioCtx = null;
-function playTone(freq = 540, dur = 0.05, gainVal = 0.022) {
+function playTone(kind = "select") {
   if (!state.sound) return;
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === "suspended") audioCtx.resume();
+    const now = audioCtx.currentTime;
+    const profiles = {
+      select: { f1: 528, f2: 792, dur: 0.055, g: 0.018 },
+      view: { f1: 392, f2: 523.25, dur: 0.09, g: 0.016 },
+      compare: { f1: 440, f2: 659.25, dur: 0.075, g: 0.02 },
+      tick: { f1: 620, f2: 680, dur: 0.032, g: 0.01 }
+    };
+    const pr = profiles[kind] || profiles.select;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(freq * 1.1, audioCtx.currentTime + dur);
-    gain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(gainVal, audioCtx.currentTime + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+    osc.frequency.setValueAtTime(pr.f1, now);
+    osc.frequency.exponentialRampToValueAtTime(pr.f2, now + pr.dur);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(pr.g, now + 0.007);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + pr.dur);
     osc.connect(gain);
     gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + dur + 0.01);
+    osc.start(now);
+    osc.stop(now + pr.dur + 0.012);
   } catch (_) {}
 }
 
@@ -51,6 +64,20 @@ function showToast(msg) {
   el.classList.add("show");
   clearTimeout(showToast._t);
   showToast._t = setTimeout(() => el.classList.remove("show"), 2000);
+}
+
+/* Abstract morphological silhouette for Vitra-style typographic specimen (never fake hardware renders) */
+function getFormSilhouetteSvg(form, color, size = 44) {
+  const stroke = color || "var(--ink)";
+  const shapes = {
+    pendant: `<line x1="22" y1="3" x2="22" y2="14" stroke="${stroke}" stroke-width="1.2"/><circle cx="22" cy="26" r="11" fill="none" stroke="${stroke}" stroke-width="1.5"/><circle cx="22" cy="26" r="3.5" fill="${stroke}" opacity="0.25"/>`,
+    clip: `<rect x="13" y="7" width="18" height="30" rx="9" fill="none" stroke="${stroke}" stroke-width="1.5"/><line x1="22" y1="14" x2="22" y2="24" stroke="${stroke}" stroke-width="1.2"/>`,
+    wrist: `<rect x="15" y="4" width="14" height="36" rx="2" fill="none" stroke="${stroke}" stroke-width="1.1" stroke-dasharray="2 2"/><rect x="11" y="13" width="22" height="18" rx="3" fill="none" stroke="${stroke}" stroke-width="1.5"/>`,
+    pocket: `<rect x="10" y="6" width="24" height="32" rx="2" fill="none" stroke="${stroke}" stroke-width="1.5"/><circle cx="17" cy="14" r="2" fill="${stroke}"/>`,
+    charm: `<circle cx="22" cy="9" r="4" fill="none" stroke="${stroke}" stroke-width="1.2"/><rect x="12" y="15" width="20" height="22" rx="3" fill="none" stroke="${stroke}" stroke-width="1.5"/>`,
+    software: `<rect x="7" y="10" width="30" height="24" rx="2" fill="none" stroke="${stroke}" stroke-width="1.4"/><line x1="13" y1="18" x2="31" y2="18" stroke="${stroke}" stroke-width="1.2"/><line x1="13" y1="24" x2="24" y2="24" stroke="${stroke}" stroke-width="1.2"/>`
+  };
+  return `<svg width="${size}" height="${size}" viewBox="0 0 44 44" aria-hidden="true">${shapes[form] || shapes.pendant}</svg>`;
 }
 
 function readUrlState() {
@@ -63,6 +90,11 @@ function readUrlState() {
   if (["USD", "CNY"].includes(sp.get("market"))) state.market = sp.get("market");
   if (sp.get("q")) state.query = sp.get("q");
   if (sp.get("sel") && PRODUCTS.some(p => p.id === sp.get("sel"))) state.selectedId = sp.get("sel");
+  if (sp.get("theme") === "dark") {
+    document.documentElement.setAttribute("data-theme", "dark");
+    const tBtn = document.getElementById("btn-theme");
+    if (tBtn) tBtn.textContent = "Light";
+  }
   if (sp.get("cmp")) {
     state.compareIds = sp.get("cmp").split(",").filter(id => PRODUCTS.some(p => p.id === id)).slice(0, 4);
   }
@@ -83,28 +115,42 @@ function buildShareUrl() {
   return `${window.location.origin}${window.location.pathname}${qs ? "?" + qs : ""}`;
 }
 
-function getFilteredProducts() {
+function matchesFilter(p) {
+  if (!state.includeRefs && !p.isHardware) return false;
+  if (state.audio !== "all" && p.audioPolicy !== state.audio) return false;
+  if (state.form !== "all" && p.form !== state.form) return false;
+  if (state.status !== "all" && p.status !== state.status) return false;
   const q = state.query.trim().toLowerCase();
-  return PRODUCTS.filter(p => {
-    if (!state.includeRefs && !p.isHardware) return false;
-    if (state.audio !== "all" && p.audioPolicy !== state.audio) return false;
-    if (state.form !== "all" && p.form !== state.form) return false;
-    if (state.status !== "all" && p.status !== state.status) return false;
-    if (q) {
-      const hay = `${p.name} ${p.brand} ${p.formLabelZh} ${p.audioPolicyLabelZh} ${p.oneLinerZh} ${p.oneLinerEn} ${p.scenesZh.join(" ")}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  if (q) {
+    const hay = `${p.name} ${p.brand} ${p.formLabelZh} ${p.audioPolicyLabelZh} ${p.oneLinerZh} ${p.oneLinerEn} ${p.scenesZh.join(" ")}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
 }
 
-function selectProduct(id, scrollMobile = false) {
+function getBaseScopeProducts() {
+  return PRODUCTS.filter(p => state.includeRefs || p.isHardware);
+}
+
+function getFilteredProducts() {
+  return PRODUCTS.filter(matchesFilter);
+}
+
+function hasActiveFilters() {
+  return state.audio !== "all" || state.form !== "all" || state.status !== "all" || state.query.trim() !== "";
+}
+
+function openProduct(id) {
+  const changed = state.selectedId !== id;
   state.selectedId = id;
-  playTone(580, 0.05, 0.02);
+  playTone("select");
+  renderAll({ refreshDossier: changed });
+}
+
+function closeDossier() {
+  if (!state.selectedId) return;
+  state.selectedId = null;
   renderAll();
-  if (scrollMobile && window.innerWidth < 1024) {
-    document.getElementById("dossier").scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }
 }
 
 function toggleCompare(id) {
@@ -118,149 +164,280 @@ function toggleCompare(id) {
     }
     state.compareIds.push(id);
   }
-  playTone(640, 0.055, 0.022);
+  playTone("compare");
   renderAll();
 }
 
-function renderModeView(items) {
+/* Hover Micro-Card (Desktop) */
+function showHoverTip(p, evt) {
+  if (!window.matchMedia || !window.matchMedia("(hover: hover)").matches) return;
+  const tip = document.getElementById("hover-tip");
   const zh = state.lang === "zh";
-  const classified = items.filter(p => p.quadrant !== "unclassified");
-  const unclassified = items.filter(p => p.quadrant === "unclassified");
+  const col = FORM_COLORS[p.form] || "var(--ink)";
+  tip.innerHTML = `
+    <div class="tip-head-row">
+      <div class="tip-thumb">${getFormSilhouetteSvg(p.form, col, 26)}</div>
+      <div>
+        <div class="mono tip-brand">${p.brand}</div>
+        <div class="tip-name">${p.name}</div>
+      </div>
+    </div>
+    <div class="tip-line">${zh ? p.oneLinerZh : p.oneLinerEn}</div>
+    <div class="mono tip-audio">${zh ? p.audioPolicyLabelZh : p.audioPolicyLabelEn}</div>
+  `;
+  tip.hidden = false;
+  positionHoverTip(evt);
+}
 
-  document.getElementById("stage-summary").textContent = zh
-    ? `工作模式分类图 · 符合筛选 ${items.length} 款（已归类 ${classified.length} · 研发中/待归类 ${unclassified.length}）· 等大圆点不表示强弱`
-    : `Work-Mode Classification · ${items.length} shown (${classified.length} classified · ${unclassified.length} dev/unclassified) · Equal dots, no quality ranking`;
+function positionHoverTip(evt) {
+  const tip = document.getElementById("hover-tip");
+  if (tip.hidden) return;
+  const pad = 16;
+  const w = tip.offsetWidth || 260;
+  const h = tip.offsetHeight || 110;
+  let x = evt.clientX + 18;
+  let y = evt.clientY - 12;
+  if (x + w + pad > window.innerWidth) x = evt.clientX - w - 18;
+  if (y + h + pad > window.innerHeight) y = window.innerHeight - h - pad;
+  if (y < pad) y = pad;
+  tip.style.left = `${x}px`;
+  tip.style.top = `${y}px`;
+}
 
-  const makeNodeBtn = p => {
-    const col = FORM_COLORS[p.form] || "var(--ink)";
-    const isSel = p.id === state.selectedId;
-    const statusShort = p.status === "dev" ? "研发中" : p.status === "discontinued" ? "停售" : p.status === "preorder" ? "候补" : "";
-    return `
-      <button class="mode-node ${isSel ? "selected" : ""}" data-id="${p.id}" type="button" title="${p.name} — ${zh ? p.oneLinerZh : p.oneLinerEn}">
-        <span class="node-ring" style="color:${isSel ? "var(--bg)" : col}"></span>
-        <span>${p.name}</span>
-        ${statusShort ? `<span class="node-status-tag mono">${statusShort}</span>` : ""}
-      </button>
-    `;
+function hideHoverTip() {
+  document.getElementById("hover-tip").hidden = true;
+}
+
+/* Deterministic Swiss Sub-Grid Placement inside each Quadrant (Zero reshuffling on filter!) */
+function computeModeNodeCoords(baseItems) {
+  const W = 1120, H = 560;
+  const cx = W / 2, cy = H / 2;
+  const boxes = {
+    q_tl: { x0: 76, x1: cx - 54, y0: 108, y1: cy - 36 },
+    q_tr: { x0: cx + 76, x1: W - 54, y0: 108, y1: cy - 36 },
+    q_bl: { x0: 76, x1: cx - 54, y0: cy + 88, y1: H - 44 },
+    q_br: { x0: cx + 76, x1: W - 54, y0: cy + 88, y1: H - 44 }
   };
+  const coords = {};
+  Object.entries(boxes).forEach(([qid, b]) => {
+    const qList = baseItems.filter(p => p.quadrant === qid);
+    const cols = qList.length <= 2 ? Math.max(1, qList.length) : (qList.length <= 4 ? 2 : 3);
+    const rows = Math.ceil(qList.length / cols) || 1;
+    const cellW = (b.x1 - b.x0) / cols;
+    const cellH = (b.y1 - b.y0) / Math.max(2, rows);
+    qList.forEach((p, idx) => {
+      const r = Math.floor(idx / cols);
+      const c = idx % cols;
+      coords[p.id] = {
+        x: Math.round(b.x0 + c * cellW + 18),
+        y: Math.round(b.y0 + r * cellH + 22)
+      };
+    });
+  });
+  return { W, H, cx, cy, coords };
+}
 
-  const cellsHtml = QUADRANTS.map(q => {
-    const qItems = classified.filter(p => p.quadrant === q.id);
-    return `
-      <div class="quad-cell">
-        <div class="quad-head">
-          <h3>${zh ? q.titleZh : q.titleEn}</h3>
-          <p>${zh ? q.axisTagZh : q.axisTagEn}</p>
-        </div>
-        <div class="node-grid">
-          ${qItems.length ? qItems.map(makeNodeBtn).join("") : `<span class="empty-cell">${zh ? "当前筛选无匹配产品" : "No matching products"}</span>`}
-        </div>
-      </div>
-    `;
-  }).join("");
+function applyViewportTransform() {
+  const vp = document.getElementById("atlas-viewport");
+  if (!vp) return;
+  vp.setAttribute("transform", `translate(${state.panX}, ${state.panY}) scale(${state.zoom})`);
+  const zLbl = document.getElementById("zoom-readout");
+  if (zLbl) zLbl.textContent = `${Math.round(state.zoom * 100)}%`;
+}
 
-  const dockHtml = `
-    <div class="dock-box">
-      <div class="dock-head">
-        <h4>${zh ? "待归类 / 研发中（不以规划目标计入已交付坐标）" : "Unclassified / In Development"}</h4>
-        <span class="mono">${unclassified.length} ${zh ? "项 · 仍可搜索、查看资料与加入对比" : "items · searchable & comparable"}</span>
-      </div>
-      <div class="node-grid">
-        ${unclassified.length ? unclassified.map(makeNodeBtn).join("") : `<span class="empty-cell">${zh ? "当前筛选下无待归类/研发中条目" : "None in current filter"}</span>`}
-      </div>
-    </div>
-  `;
+function attachMapExploration(wrap, svg) {
+  let dragging = false, startX = 0, startY = 0, origX = 0, origY = 0;
 
-  document.getElementById("stage-body").innerHTML = `
-    <div class="axis-top mono">↑ ${zh ? "提供当下回应或执行模式" : "Real-Time Response / Action"}</div>
-    <div class="axis-middle-wrap">
-      <div class="axis-side left mono">← ${zh ? "任务式触发" : "Task Trigger"}</div>
-      <div class="mode-grid">${cellsHtml}</div>
-      <div class="axis-side mono">${zh ? "提供跨场景持续采集" : "Continuous Capture"} →</div>
-    </div>
-    <div class="axis-bottom mono">↓ ${zh ? "事后处理与回看" : "Post-Session Review & Recall"}</div>
-    ${dockHtml}
-  `;
+  wrap.addEventListener("pointerdown", e => {
+    if (e.target.closest(".atlas-node") || e.target.closest(".atlas-zoom-controls")) return;
+    dragging = true;
+    wrap.classList.add("is-panning");
+    startX = e.clientX; startY = e.clientY;
+    origX = state.panX; origY = state.panY;
+    wrap.setPointerCapture(e.pointerId);
+  });
 
-  document.querySelectorAll("#stage-body .mode-node").forEach(btn => {
-    btn.addEventListener("click", () => selectProduct(btn.dataset.id, true));
+  wrap.addEventListener("pointermove", e => {
+    if (dragging) {
+      const rect = svg.getBoundingClientRect();
+      const vb = svg.viewBox.baseVal;
+      const scale = vb.width / (rect.width || 1);
+      state.panX = origX + (e.clientX - startX) * scale;
+      state.panY = origY + (e.clientY - startY) * scale;
+      applyViewportTransform();
+      return;
+    }
+    /* Proximity micro-feedback (Inkwell-inspired field awareness without moving real coords) */
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return;
+    const loc = pt.matrixTransform(ctm.inverse());
+    const vx = (loc.x - state.panX) / state.zoom;
+    const vy = (loc.y - state.panY) / state.zoom;
+    svg.querySelectorAll(".atlas-node:not(.is-filtered-out)").forEach(node => {
+      const nx = parseFloat(node.dataset.nx || 0);
+      const ny = parseFloat(node.dataset.ny || 0);
+      const dist = Math.hypot(vx - nx, vy - ny);
+      node.classList.toggle("is-near", dist < 68);
+    });
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    wrap.classList.remove("is-panning");
+  };
+  wrap.addEventListener("pointerup", endDrag);
+  wrap.addEventListener("pointercancel", endDrag);
+  wrap.addEventListener("mouseleave", () => {
+    svg.querySelectorAll(".atlas-node.is-near").forEach(n => n.classList.remove("is-near"));
+  });
+
+  wrap.addEventListener("wheel", e => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    state.zoom = Math.min(2.2, Math.max(0.75, state.zoom * factor));
+    applyViewportTransform();
+  }, { passive: false });
+
+  wrap.querySelector("[data-zoom='in']")?.addEventListener("click", () => {
+    state.zoom = Math.min(2.2, +(state.zoom + 0.2).toFixed(2));
+    playTone("tick");
+    applyViewportTransform();
+  });
+  wrap.querySelector("[data-zoom='out']")?.addEventListener("click", () => {
+    state.zoom = Math.max(0.75, +(state.zoom - 0.2).toFixed(2));
+    playTone("tick");
+    applyViewportTransform();
+  });
+  wrap.querySelector("[data-zoom='reset']")?.addEventListener("click", () => {
+    state.zoom = 1; state.panX = 0; state.panY = 0;
+    playTone("tick");
+    applyViewportTransform();
   });
 }
 
-function renderScatterView(items) {
+function renderModeView(matchedItems) {
   const zh = state.lang === "zh";
-  const mkt = state.market;
-  const priceKey = mkt === "USD" ? "priceUSD" : "priceCNY";
-  const sym = mkt === "USD" ? "$" : "¥";
-
-  const plotted = items.filter(p => typeof p[priceKey] === "number" && typeof p.weightG === "number");
-  const missing = items.filter(p => !(typeof p[priceKey] === "number" && typeof p.weightG === "number"));
+  const baseItems = getBaseScopeProducts();
+  const matchedSet = new Set(matchedItems.map(p => p.id));
+  const classifiedMatched = matchedItems.filter(p => p.quadrant !== "unclassified");
+  const unclassifiedBase = baseItems.filter(p => p.quadrant === "unclassified");
+  const unclassifiedMatched = matchedItems.filter(p => p.quadrant === "unclassified");
 
   document.getElementById("stage-summary").textContent = zh
-    ? `真实参数散点（${mkt} 硬件标价 × 实际佩戴重量）· 符合筛选 ${items.length} · 已绘点 ${plotted.length} · 缺少公开数据 ${missing.length}`
-    : `Verified Hardware Scatter (${mkt} Price × Weight g) · ${items.length} matched · ${plotted.length} plotted · ${missing.length} missing`;
+    ? `工作模式图谱 · 匹配 ${matchedItems.length}/${baseItems.length} 款（已归类 ${classifiedMatched.length} · 研发中/待归类 ${unclassifiedMatched.length}）· 点击圆点展开档案`
+    : `Work-Mode Atlas · ${matchedItems.length}/${baseItems.length} matched (${classifiedMatched.length} classified · ${unclassifiedMatched.length} dev/unclassified)`;
 
-  const W = 760, H = 440;
-  const PAD = { l: 64, r: 44, t: 30, b: 52 };
-  const pw = W - PAD.l - PAD.r, ph = H - PAD.t - PAD.b;
+  const { W, H, cx, cy, coords } = computeModeNodeCoords(baseItems);
+  const introClass = state.hasEntered ? "" : "intro-anim";
 
-  const maxP = plotted.length ? Math.max(250, Math.ceil(Math.max(...plotted.map(p => p[priceKey])) / 100) * 100) : 500;
-  const maxW = plotted.length ? Math.max(40, Math.ceil(Math.max(...plotted.map(p => p.weightG)) / 10) * 10) : 40;
-  const tx = v => PAD.l + (v / maxP) * pw;
-  const ty = v => PAD.t + (1 - v / maxW) * ph;
+  const quadHeaders = [
+    { id: "q_tl", idx: "01", x: 32, y: 44, anchor: "start", q: QUADRANTS[0] },
+    { id: "q_tr", idx: "02", x: W - 32, y: 44, anchor: "end", q: QUADRANTS[1] },
+    { id: "q_bl", idx: "03", x: 32, y: cy + 36, anchor: "start", q: QUADRANTS[2] },
+    { id: "q_br", idx: "04", x: W - 32, y: cy + 36, anchor: "end", q: QUADRANTS[3] }
+  ];
 
-  let svgInner = `<rect x="${PAD.l}" y="${PAD.t}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)" />`;
-  for (let i = 0; i <= 4; i++) {
-    const pv = Math.round((maxP / 4) * i);
-    const wv = Math.round((maxW / 4) * i);
-    svgInner += `<line class="sc-grid" x1="${tx(pv)}" y1="${PAD.t}" x2="${tx(pv)}" y2="${H - PAD.b}" />`;
-    svgInner += `<text class="sc-tick mono" x="${tx(pv)}" y="${H - PAD.b + 18}" text-anchor="middle">${sym}${pv}</text>`;
-    svgInner += `<line class="sc-grid" x1="${PAD.l}" y1="${ty(wv)}" x2="${W - PAD.r}" y2="${ty(wv)}" />`;
-    svgInner += `<text class="sc-tick mono" x="${PAD.l - 10}" y="${ty(wv) + 4}" text-anchor="end">${wv}g</text>`;
-  }
+  let svgInner = `
+    <g id="atlas-viewport" class="atlas-viewport">
+      <!-- Subtle Quarter Hairlines -->
+      <line class="cross-subtle" x1="${cx / 2}" y1="22" x2="${cx / 2}" y2="${H - 22}" />
+      <line class="cross-subtle" x1="${cx + cx / 2}" y1="22" x2="${cx + cx / 2}" y2="${H - 22}" />
+      <line class="cross-subtle" x1="16" y1="${cy / 2}" x2="${W - 16}" y2="${cy / 2}" />
+      <line class="cross-subtle" x1="16" y1="${cy + cy / 2}" x2="${W - 16}" y2="${cy + cy / 2}" />
 
-  svgInner += `
-    <line class="sc-axis" x1="${PAD.l}" y1="${H - PAD.b}" x2="${W - PAD.r}" y2="${H - PAD.b}" />
-    <line class="sc-axis" x1="${PAD.l}" y1="${PAD.t}" x2="${PAD.l}" y2="${H - PAD.b}" />
-    <text class="sc-tick" x="${PAD.l + pw / 2}" y="${H - 10}" text-anchor="middle">${zh ? `硬件标价（${mkt}，不含后续订阅费）` : `Hardware List Price (${mkt}, excl. subscription)`}</text>
-    <text class="sc-tick" transform="translate(18 ${PAD.t + ph / 2}) rotate(-90)" text-anchor="middle">${zh ? "标称佩戴重量 (g)" : "Stated Weight (g)"}</text>
+      <!-- Primary Swiss Crosshair Axes (Horizontal Labels Only) -->
+      <line class="cross-axis cross-axis-h" x1="16" y1="${cy}" x2="${W - 16}" y2="${cy}" />
+      <line class="cross-axis cross-axis-v" x1="${cx}" y1="22" x2="${cx}" y2="${H - 22}" />
+      <circle class="cross-origin" cx="${cx}" cy="${cy}" r="3.5" />
+
+      <!-- Horizontal Pole Labels -->
+      <text class="axis-pole-label fade-stagger" style="animation-delay:180ms" x="${cx}" y="12" text-anchor="middle">↑ ${zh ? "提供当下回应或执行模式" : "Real-Time Response / Action"}</text>
+      <text class="axis-pole-label fade-stagger" style="animation-delay:180ms" x="${cx}" y="${H - 4}" text-anchor="middle">↓ ${zh ? "事后处理与回看" : "Post-Session Review & Recall"}</text>
+      <text class="axis-pole-label fade-stagger" style="animation-delay:220ms" x="18" y="${cy - 9}" text-anchor="start">← ${zh ? "任务式触发" : "Task Trigger"}</text>
+      <text class="axis-pole-label fade-stagger" style="animation-delay:220ms" x="${W - 18}" y="${cy - 9}" text-anchor="end">${zh ? "提供跨场景持续采集模式" : "Continuous Capture Mode"} →</text>
+
+      <!-- Editorial Quadrant Typography -->
+      ${quadHeaders.map((h, i) => `
+        <g class="fade-stagger" style="animation-delay:${220 + i * 55}ms">
+          <text class="quad-index mono" x="${h.x}" y="${h.y}" text-anchor="${h.anchor}">${h.idx}</text>
+          <text class="quad-name" x="${h.x}" y="${h.y + 20}" text-anchor="${h.anchor}">${zh ? h.q.titleZh : h.q.titleEn}</text>
+          <text class="quad-en mono" x="${h.x}" y="${h.y + 35}" text-anchor="${h.anchor}">${zh ? h.q.titleEn : h.q.axisTagEn}</text>
+        </g>
+      `).join("")}
+
+      <!-- Deterministic Equal-Size Circular Product Nodes -->
+      <g id="mode-nodes">
+        ${baseItems.filter(p => p.quadrant !== "unclassified").map((p, idx) => {
+          const pt = coords[p.id];
+          if (!pt) return "";
+          const col = FORM_COLORS[p.form] || "var(--ink)";
+          const isSel = p.id === state.selectedId;
+          const isOut = !matchedSet.has(p.id);
+          const statusSub = p.status === "discontinued" ? (zh ? "停售" : "Sunset") : p.status === "preorder" ? (zh ? "候补" : "Waitlist") : "";
+          return `
+            <g class="atlas-node fade-stagger ${isSel ? "is-selected" : ""} ${isOut ? "is-filtered-out" : ""}"
+               style="animation-delay:${340 + idx * 24}ms"
+               data-id="${p.id}" data-nx="${pt.x}" data-ny="${pt.y}"
+               transform="translate(${pt.x}, ${pt.y})"
+               tabindex="${isOut ? -1 : 0}" role="button" aria-label="${p.name}">
+              <circle class="hit-area" r="24" />
+              <circle class="dot-prox" r="14" />
+              <circle class="dot-ring" r="10.5" />
+              <circle class="dot-core" r="5.5" fill="${col}" />
+              <text class="node-name" x="14" y="4">${p.name}</text>
+              ${statusSub ? `<text class="node-sub mono" x="14" y="18">${statusSub}</text>` : ""}
+            </g>
+          `;
+        }).join("")}
+      </g>
+    </g>
   `;
 
-  if (plotted.length === 0) {
-    svgInner += `<text class="sc-label" x="${PAD.l + pw / 2}" y="${PAD.t + ph / 2}" text-anchor="middle">${zh ? `当前筛选在 ${mkt} 市场暂无同时披露重量与单机标价的已核实条目（绝不自动混算汇率）` : `No items with both verified weight & ${mkt} price in current filter`}</text>`;
-  } else {
-    plotted.forEach(p => {
-      const cx = tx(p[priceKey]), cy = ty(p.weightG);
-      const col = FORM_COLORS[p.form] || "var(--ink)";
-      const isSel = p.id === state.selectedId;
-      const anchor = cx > W - 160 ? "end" : "start";
-      const dx = anchor === "end" ? -12 : 12;
-      svgInner += `
-        <g class="sc-node ${isSel ? "selected" : ""}" data-id="${p.id}" tabindex="0" role="button">
-          <circle cx="${cx}" cy="${cy}" r="${isSel ? 8.5 : 6.5}" fill="${isSel ? "var(--ink)" : "var(--surface)"}" stroke="${col}" stroke-width="2.5" />
-          <text class="sc-label" x="${cx + dx}" y="${cy + 4}" text-anchor="${anchor}">${p.name} (${sym}${p[priceKey]}, ${p.weightG}g)</text>
-        </g>
-      `;
-    });
-  }
+  /* Mobile Spatial 2x2 Quadrant Switcher (True 2D Orientation on 390px) */
+  const activeMobileQ = QUADRANTS.find(q => q.id === state.mobileQuad) || QUADRANTS[3];
+  const mobileQItems = matchedItems.filter(p => p.quadrant === activeMobileQ.id);
 
-  const missingHtml = `
-    <div class="dock-box">
-      <div class="dock-head">
-        <h4>${zh ? "缺少当前轴公开数据（数据缺失 ≠ 0）" : "Missing Public Data for Selected Axes (Missing ≠ 0)"}</h4>
-        <span class="mono">${missing.length} ${zh ? "款" : "items"}</span>
+  const mobileSwitcherHtml = `
+    <div class="mobile-quad-bar" role="tablist" aria-label="象限切换">
+      ${QUADRANTS.map((q, i) => {
+        const cnt = matchedItems.filter(p => p.quadrant === q.id).length;
+        return `
+          <button class="mquad-btn ${q.id === activeMobileQ.id ? "active" : ""}" data-mquad="${q.id}" type="button" role="tab" aria-selected="${q.id === activeMobileQ.id}">
+            <span class="mquad-title">0${i + 1} · ${zh ? q.titleZh : q.titleEn}</span>
+            <span class="mquad-meta mono">${cnt} ${zh ? "款" : "items"} · ${zh ? q.axisTagZh.split("×")[0].trim() : q.xMode}</span>
+          </button>
+        `;
+      }).join("")}
+    </div>
+    <div class="mobile-list-stage">
+      <div class="strip-nodes" style="padding:4px 0 12px;">
+        ${mobileQItems.length ? mobileQItems.map(p => `
+          <button class="inline-node ${p.id === state.selectedId ? "is-selected" : ""}" data-id="${p.id}" type="button">
+            <span class="inline-dot" style="background:${FORM_COLORS[p.form]}"></span>
+            <span>${p.name}</span>
+            <span class="inline-tag mono">${p.audioPolicyLabelZh.split("·")[0]}</span>
+          </button>
+        `).join("") : `<span class="strip-label">${zh ? "该象限当前无匹配产品" : "No products in this quadrant"}</span>`}
       </div>
-      <div class="node-grid">
-        ${missing.map(p => {
-          const missReason = [];
-          if (typeof p[priceKey] !== "number") missReason.push(`${mkt}标价未核实`);
-          if (typeof p.weightG !== "number") missReason.push("重量未披露");
+    </div>
+  `;
+
+  const unclassifiedHtml = `
+    <div class="unclassified-strip">
+      <span class="strip-label mono">${zh ? "待归类 / 研发中（不以规划目标计入已交付坐标）" : "UNCLASSIFIED / IN DEVELOPMENT"}</span>
+      <div class="strip-nodes">
+        ${unclassifiedBase.map(p => {
           const isSel = p.id === state.selectedId;
+          const isOut = !matchedSet.has(p.id);
           return `
-            <button class="mode-node ${isSel ? "selected" : ""}" data-id="${p.id}" type="button">
-              <span class="node-ring" style="color:${isSel ? "var(--bg)" : (FORM_COLORS[p.form] || "var(--ink)")}"></span>
+            <button class="inline-node ${isSel ? "is-selected" : ""}" style="${isOut ? "opacity:0.2;pointer-events:none;" : ""}" data-id="${p.id}" type="button">
+              <span class="inline-dot" style="background:${FORM_COLORS[p.form]}"></span>
               <span>${p.name}</span>
-              <span class="node-status-tag mono">${missReason.join(" · ")}</span>
+              <span class="inline-tag mono">${p.version}</span>
             </button>
           `;
         }).join("")}
@@ -269,47 +446,198 @@ function renderScatterView(items) {
   `;
 
   document.getElementById("stage-body").innerHTML = `
-    <div class="scatter-wrap"><svg class="scatter-svg" viewBox="0 0 ${W} ${H}">${svgInner}</svg></div>
-    ${missingHtml}
+    ${mobileSwitcherHtml}
+    <div id="atlas-wrap" class="atlas-canvas-wrap is-mode-view">
+      <svg id="atlas-svg" class="atlas-svg ${introClass}" viewBox="0 0 ${W} ${H}" role="img" aria-label="AI 可穿戴产品工作模式十字轴图谱">${svgInner}</svg>
+      <div class="atlas-zoom-controls mono" aria-label="画布缩放">
+        <button class="zoom-btn" data-zoom="out" type="button" title="缩小 (−)">−</button>
+        <button id="zoom-readout" class="zoom-btn" data-zoom="reset" type="button" title="复位 100% (0)">100%</button>
+        <button class="zoom-btn" data-zoom="in" type="button" title="放大 (+)">+</button>
+      </div>
+    </div>
+    ${unclassifiedHtml}
   `;
 
-  document.querySelectorAll("#stage-body [data-id]").forEach(el => {
-    el.addEventListener("click", () => selectProduct(el.dataset.id, true));
+  state.hasEntered = true;
+  applyViewportTransform();
+
+  const wrap = document.getElementById("atlas-wrap");
+  const svg = document.getElementById("atlas-svg");
+  attachMapExploration(wrap, svg);
+
+  svg.querySelectorAll(".atlas-node").forEach(node => {
+    const prod = PRODUCTS.find(x => x.id === node.dataset.id);
+    if (!prod) return;
+    node.addEventListener("mouseenter", e => {
+      svg.classList.add("has-hover");
+      node.classList.add("is-hovered");
+      showHoverTip(prod, e);
+    });
+    node.addEventListener("mousemove", positionHoverTip);
+    node.addEventListener("mouseleave", () => {
+      svg.classList.remove("has-hover");
+      node.classList.remove("is-hovered");
+      hideHoverTip();
+    });
+    node.addEventListener("click", e => {
+      e.stopPropagation();
+      hideHoverTip();
+      openProduct(prod.id);
+    });
+    node.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openProduct(prod.id); }
+    });
+  });
+
+  document.querySelectorAll("#stage-body .inline-node").forEach(btn => {
+    btn.addEventListener("click", () => openProduct(btn.dataset.id));
+  });
+  document.querySelectorAll("#stage-body .mquad-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.mobileQuad = btn.dataset.mquad;
+      playTone("tick");
+      renderAll();
+    });
   });
 }
 
-function renderListView(items) {
+function renderScatterView(matchedItems) {
   const zh = state.lang === "zh";
-  const sorted = [...items].sort((a, b) => {
-    if (state.sortKey === "weight") {
-      const aw = a.weightG ?? 9999, bw = b.weightG ?? 9999;
-      return (aw - bw) * state.sortDir;
-    }
-    if (state.sortKey === "price") {
-      const ap = a.priceUSD ?? 99999, bp = b.priceUSD ?? 99999;
-      return (ap - bp) * state.sortDir;
-    }
+  const mkt = state.market;
+  const priceKey = mkt === "USD" ? "priceUSD" : "priceCNY";
+  const sym = mkt === "USD" ? "$" : "¥";
+
+  const plotted = matchedItems.filter(p => typeof p[priceKey] === "number" && typeof p.weightG === "number");
+  const missing = matchedItems.filter(p => !(typeof p[priceKey] === "number" && typeof p.weightG === "number"));
+
+  document.getElementById("stage-summary").textContent = zh
+    ? `真实数值坐标（${mkt} 单机标价 × 标称重量 g）· 匹配 ${matchedItems.length} · 已绘点 ${plotted.length} · 缺失公开数据 ${missing.length}（不移动真实坐标）`
+    : `Verified Scatter (${mkt} Price × Weight g) · ${matchedItems.length} matched · ${plotted.length} plotted · ${missing.length} missing`;
+
+  const W = 1120, H = 500;
+  const PAD = { l: 64, r: 52, t: 28, b: 54 };
+  const pw = W - PAD.l - PAD.r, ph = H - PAD.t - PAD.b;
+
+  const maxP = plotted.length ? Math.max(250, Math.ceil(Math.max(...plotted.map(p => p[priceKey])) / 100) * 100) : 500;
+  const maxW = plotted.length ? Math.max(40, Math.ceil(Math.max(...plotted.map(p => p.weightG)) / 10) * 10) : 40;
+  const tx = v => PAD.l + (v / maxP) * pw;
+  const ty = v => PAD.t + (1 - v / maxW) * ph;
+
+  let svgInner = `<g id="atlas-viewport" class="atlas-viewport">`;
+  for (let i = 0; i <= 4; i++) {
+    const pv = Math.round((maxP / 4) * i);
+    const wv = Math.round((maxW / 4) * i);
+    svgInner += `<line class="sc-grid" x1="${tx(pv)}" y1="${PAD.t}" x2="${tx(pv)}" y2="${H - PAD.b}" />`;
+    svgInner += `<text class="sc-tick mono" x="${tx(pv)}" y="${H - PAD.b + 20}" text-anchor="middle">${sym}${pv}</text>`;
+    svgInner += `<line class="sc-grid" x1="${PAD.l}" y1="${ty(wv)}" x2="${W - PAD.r}" y2="${ty(wv)}" />`;
+    svgInner += `<text class="sc-tick mono" x="${PAD.l - 12}" y="${ty(wv) + 4}" text-anchor="end">${wv}g</text>`;
+  }
+
+  svgInner += `
+    <line class="sc-axis" x1="${PAD.l}" y1="${H - PAD.b}" x2="${W - PAD.r}" y2="${H - PAD.b}" />
+    <line class="sc-axis" x1="${PAD.l}" y1="${PAD.t}" x2="${PAD.l}" y2="${H - PAD.b}" />
+    <text class="axis-pole-label" x="${PAD.l + pw / 2}" y="${H - 8}" text-anchor="middle">${zh ? `硬件标价（${mkt}，不含后续订阅费）` : `Hardware List Price (${mkt}, excl. subscription)`}</text>
+    <text class="axis-pole-label" x="${PAD.l}" y="14" text-anchor="start">${zh ? "标称佩戴重量 (g)" : "Stated Weight (g)"}</text>
+  `;
+
+  if (!plotted.length) {
+    svgInner += `<text class="quad-en" x="${PAD.l + pw / 2}" y="${PAD.t + ph / 2}" text-anchor="middle">${zh ? `当前筛选在 ${mkt} 市场暂无同时披露重量与单机标价的已核实条目（绝不自动混算汇率）` : `No items with both verified weight & ${mkt} price`}</text>`;
+  } else {
+    plotted.forEach(p => {
+      const cx = tx(p[priceKey]), cy = ty(p.weightG);
+      const col = FORM_COLORS[p.form] || "var(--ink)";
+      const isSel = p.id === state.selectedId;
+      const anchor = cx > W - 210 ? "end" : "start";
+      const dx = anchor === "end" ? -13 : 13;
+      svgInner += `
+        <g class="atlas-node ${isSel ? "is-selected" : ""}" data-id="${p.id}" data-nx="${cx}" data-ny="${cy}" transform="translate(${cx}, ${cy})" tabindex="0" role="button">
+          <circle class="hit-area" r="22" />
+          <circle class="dot-prox" r="14" />
+          <circle class="dot-ring" r="10.5" />
+          <circle class="dot-core" r="5.5" fill="${col}" />
+          <text class="node-name" x="${dx}" y="4" text-anchor="${anchor}">${p.name} <tspan class="node-sub mono">(${sym}${p[priceKey]} · ${p.weightG}g)</tspan></text>
+        </g>
+      `;
+    });
+  }
+  svgInner += `</g>`;
+
+  const missingHtml = `
+    <div class="unclassified-strip">
+      <span class="strip-label mono">${zh ? `缺少当前轴公开数据（缺失 ≠ 0 · ${missing.length} 款）` : `MISSING PUBLIC DATA (${missing.length})`}</span>
+      <div class="strip-nodes">
+        ${missing.map(p => {
+          const reasons = [];
+          if (typeof p[priceKey] !== "number") reasons.push(`${mkt}标价未核实`);
+          if (typeof p.weightG !== "number") reasons.push("重量未披露");
+          return `
+            <button class="inline-node ${p.id === state.selectedId ? "is-selected" : ""}" data-id="${p.id}" type="button">
+              <span class="inline-dot" style="background:${FORM_COLORS[p.form]}"></span>
+              <span>${p.name}</span>
+              <span class="inline-tag mono">${reasons.join(" · ")}</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    </div>
+  `;
+
+  document.getElementById("stage-body").innerHTML = `
+    <div id="atlas-wrap" class="atlas-canvas-wrap">
+      <svg id="atlas-svg" class="scatter-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="真实参数散点图">${svgInner}</svg>
+      <div class="atlas-zoom-controls mono">
+        <button class="zoom-btn" data-zoom="out" type="button">−</button>
+        <button id="zoom-readout" class="zoom-btn" data-zoom="reset" type="button">100%</button>
+        <button class="zoom-btn" data-zoom="in" type="button">+</button>
+      </div>
+    </div>
+    ${missingHtml}
+  `;
+
+  applyViewportTransform();
+  const wrap = document.getElementById("atlas-wrap");
+  const svg = document.getElementById("atlas-svg");
+  attachMapExploration(wrap, svg);
+
+  svg.querySelectorAll(".atlas-node").forEach(node => {
+    const prod = PRODUCTS.find(x => x.id === node.dataset.id);
+    if (!prod) return;
+    node.addEventListener("mouseenter", e => { svg.classList.add("has-hover"); node.classList.add("is-hovered"); showHoverTip(prod, e); });
+    node.addEventListener("mousemove", positionHoverTip);
+    node.addEventListener("mouseleave", () => { svg.classList.remove("has-hover"); node.classList.remove("is-hovered"); hideHoverTip(); });
+    node.addEventListener("click", e => { e.stopPropagation(); hideHoverTip(); openProduct(prod.id); });
+  });
+  document.querySelectorAll("#stage-body .inline-node").forEach(btn => {
+    btn.addEventListener("click", () => openProduct(btn.dataset.id));
+  });
+}
+
+function renderListView(matchedItems) {
+  const zh = state.lang === "zh";
+  const sorted = [...matchedItems].sort((a, b) => {
+    if (state.sortKey === "weight") return ((a.weightG ?? 9999) - (b.weightG ?? 9999)) * state.sortDir;
+    if (state.sortKey === "price") return ((a.priceUSD ?? 99999) - (b.priceUSD ?? 99999)) * state.sortDir;
     return a.name.localeCompare(b.name) * state.sortDir;
   });
 
   document.getElementById("stage-summary").textContent = zh
-    ? `结构化列表 · 共 ${sorted.length} 款 · 默认按名称字母排序（无主观综合排名）`
-    : `Structured Ledger · ${sorted.length} items · Alphabetical default (no editorial rank)`;
+    ? `结构化产品目录 · ${sorted.length} 款 · 默认字母排序，无综合排名`
+    : `Structured Directory · ${sorted.length} items · Alphabetical default`;
 
   const qMap = Object.fromEntries(QUADRANTS.map(q => [q.id, zh ? q.titleZh : q.titleEn]));
   qMap.unclassified = zh ? "研发中 / 待归类" : "Dev / Unclassified";
 
   document.getElementById("stage-body").innerHTML = `
-    <div class="table-wrap">
-      <table>
+    <div class="table-scroll">
+      <table class="atlas-table">
         <thead>
           <tr>
             <th data-sort="name">${zh ? "品牌与型号 ↕" : "Product ↕"}</th>
             <th>${zh ? "工作模式" : "Mode"}</th>
-            <th>${zh ? "原声留存策略" : "Audio Policy"}</th>
+            <th>${zh ? "原声留存" : "Audio Policy"}</th>
             <th data-sort="weight">${zh ? "重量 ↕" : "Weight ↕"}</th>
-            <th data-sort="price">${zh ? "USD 硬件价 ↕" : "USD Price ↕"}</th>
-            <th>${zh ? "官网与对比" : "Links"}</th>
+            <th data-sort="price">${zh ? "USD 标价 ↕" : "USD Price ↕"}</th>
+            <th>${zh ? "官方入口 / 对比" : "Links"}</th>
           </tr>
         </thead>
         <tbody>
@@ -317,16 +645,22 @@ function renderListView(items) {
             const isSel = p.id === state.selectedId;
             const inCmp = state.compareIds.includes(p.id);
             return `
-              <tr class="t-row ${isSel ? "selected" : ""}" data-id="${p.id}">
-                <td><strong>${p.name}</strong><div class="mono" style="font-size:11px;color:var(--ink-muted)">${p.brand}</div></td>
+              <tr class="t-row ${isSel ? "is-selected" : ""}" data-id="${p.id}">
+                <td>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <span class="inline-dot" style="background:${FORM_COLORS[p.form]}"></span>
+                    <strong>${p.name}</strong>
+                  </div>
+                  <div class="mono" style="font-size:11px;color:var(--muted);margin-left:17px;">${p.brand}</div>
+                </td>
                 <td>${qMap[p.quadrant]}</td>
                 <td>${zh ? p.audioPolicyLabelZh : p.audioPolicyLabelEn}</td>
                 <td class="mono">${p.weightG != null ? `${p.weightG}g` : "未披露"}</td>
                 <td class="mono">${p.priceUSD != null ? `$${p.priceUSD}` : "未披露"}</td>
                 <td>
-                  <div style="display:flex;gap:8px;align-items:center;">
-                    <a class="inline-link mono" href="${p.url}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${p.domain} ↗</a>
-                    <button class="chip ${inCmp ? "active" : ""}" data-cmp="${p.id}" type="button">${inCmp ? "已选" : "+对比"}</button>
+                  <div style="display:flex;gap:12px;align-items:center;">
+                    <a class="text-link mono" href="${p.url}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${p.domain} ↗</a>
+                    <button class="toggle-inline" aria-pressed="${inCmp}" data-cmp="${p.id}" type="button">${inCmp ? "已选" : "+ 对比"}</button>
                   </div>
                 </td>
               </tr>
@@ -345,69 +679,103 @@ function renderListView(items) {
       renderAll();
     });
   });
-
   document.querySelectorAll("#stage-body tr.t-row").forEach(tr => {
-    tr.addEventListener("click", () => selectProduct(tr.dataset.id, true));
+    tr.addEventListener("click", () => openProduct(tr.dataset.id));
   });
   document.querySelectorAll("#stage-body button[data-cmp]").forEach(btn => {
-    btn.addEventListener("click", e => {
-      e.stopPropagation();
-      toggleCompare(btn.dataset.cmp);
-    });
+    btn.addEventListener("click", e => { e.stopPropagation(); toggleCompare(btn.dataset.cmp); });
   });
 }
 
-function renderDossier(items) {
+function renderDossier(opts = {}) {
+  const ws = document.getElementById("workspace");
+  const aside = document.getElementById("dossier");
+  const isOpen = Boolean(state.selectedId);
+  ws.classList.toggle("dossier-open", isOpen);
+  aside.setAttribute("aria-hidden", String(!isOpen));
+  if (!isOpen) return;
+
   const zh = state.lang === "zh";
-  const p = PRODUCTS.find(x => x.id === state.selectedId) || items[0] || PRODUCTS[0];
+  const p = PRODUCTS.find(x => x.id === state.selectedId);
+  if (!p) return;
+
+  const catIdx = String(PRODUCTS.findIndex(x => x.id === p.id) + 1).padStart(2, "0");
+  const col = FORM_COLORS[p.form] || "var(--ink)";
   const inCmp = state.compareIds.includes(p.id);
 
-  document.getElementById("d-brand").textContent = `${p.brand} · ${p.domain}`;
+  document.getElementById("d-cat-index").textContent = `ARCHIVE NO. ${catIdx} / ${String(PRODUCTS.length).padStart(2, "0")}`;
+
+  /* 1. Museum Specimen Plate (Text-placeholder with abstract morphological proportion, no fake renders) */
+  document.getElementById("d-specimen").innerHTML = `
+    <div class="specimen-top mono">
+      <span>${(zh ? p.formLabelZh : p.formLabelEn).toUpperCase()}</span>
+      <span>${p.verifiedAt}</span>
+    </div>
+    <div class="specimen-center">
+      ${getFormSilhouetteSvg(p.form, col, 56)}
+    </div>
+    <div class="specimen-bottom mono">
+      <span>${p.domain}</span>
+      <span>${zh ? "公开影像待授权收录 · 文字占位" : "Official photo pending · Typographic plate"}</span>
+    </div>
+  `;
+
+  /* 2-3. Identity & One-line Positioning */
+  document.getElementById("d-brand").textContent = p.brand;
   document.getElementById("d-name").textContent = p.name;
   document.getElementById("d-version").textContent = `${p.version} · ${zh ? p.statusLabelZh : p.statusLabelEn}`;
-
-  const urlEl = document.getElementById("d-url");
-  urlEl.href = p.url;
-  urlEl.textContent = zh ? `访问官网 (${p.domain}) ↗` : `Official (${p.domain}) ↗`;
-
-  const cmpBtn = document.getElementById("d-cmp-btn");
-  cmpBtn.textContent = inCmp ? (zh ? "✓ 已在对比栏" : "✓ Comparing") : (zh ? "+ 加入对比" : "+ Compare");
-  cmpBtn.classList.toggle("active", inCmp);
-  cmpBtn.onclick = () => toggleCompare(p.id);
-
   document.getElementById("d-oneliner").textContent = zh ? p.oneLinerZh : p.oneLinerEn;
+
+  /* 4. Core Behavior */
   document.getElementById("d-saves").textContent = p.savesWhatZh;
   document.getElementById("d-responds").textContent = p.respondsWhereZh;
 
+  /* 5. Specifications */
   const priceDisplay = p.priceUSD != null
     ? `$${p.priceUSD} USD（${p.priceUSDTypeZh}）`
     : (p.priceCNY != null ? `¥${p.priceCNY} CNY（${p.priceCNYTypeZh}）` : (p.priceUSDTypeZh || "未披露 / 待核实"));
 
   document.getElementById("d-specs").innerHTML = `
-    <div class="spec-row"><span class="spec-k">${zh ? "佩戴形态" : "Form Factor"}</span><span class="spec-v">${zh ? p.formLabelZh : p.formLabelEn}</span></div>
-    <div class="spec-row"><span class="spec-k">${zh ? "标称重量" : "Weight"}</span><span class="spec-v mono">${p.weightNoteZh}</span></div>
-    <div class="spec-row"><span class="spec-k">${zh ? "硬件标价" : "Hardware Price"}</span><span class="spec-v">${priceDisplay}</span></div>
-    <div class="spec-row"><span class="spec-k">${zh ? "订阅条件" : "Subscription"}</span><span class="spec-v">${p.subscriptionZh}</span></div>
-    <div class="spec-row"><span class="spec-k">${zh ? "交付与服务" : "Service"}</span><span class="spec-v">${p.serviceLabelZh}</span></div>
+    <div class="d-spec-row"><span class="d-spec-k">${zh ? "佩戴形态" : "Form"}</span><span class="d-spec-v">${zh ? p.formLabelZh : p.formLabelEn}</span></div>
+    <div class="d-spec-row"><span class="d-spec-k">${zh ? "标称重量" : "Weight"}</span><span class="d-spec-v mono">${p.weightNoteZh}</span></div>
+    <div class="d-spec-row"><span class="d-spec-k">${zh ? "硬件标价" : "Hardware"}</span><span class="d-spec-v">${priceDisplay}</span></div>
+    <div class="d-spec-row"><span class="d-spec-k">${zh ? "订阅条件" : "Plan"}</span><span class="d-spec-v">${p.subscriptionZh}</span></div>
+    <div class="d-spec-row"><span class="d-spec-k">${zh ? "交付服务" : "Service"}</span><span class="d-spec-v">${p.serviceLabelZh}</span></div>
   `;
 
+  /* 6. Classification Rationale & Evidence */
   document.getElementById("d-why").textContent = p.whyHereZh;
-  document.getElementById("d-evidence").textContent = `${p.evidenceLevel} · 核实于 ${p.verifiedAt}`;
-
+  document.getElementById("d-evidence").textContent = `${p.evidenceLevel} · ${p.verifiedAt}`;
   const issueTitle = encodeURIComponent(`[纠错] ${p.name} (${p.version})`);
   const issueBody = encodeURIComponent(`产品：${p.name} (${p.id})\n涉及字段：\n建议修正内容：\n公开来源 URL：\n`);
   document.getElementById("d-correct").href = `${ATLAS_META.repoIssuesUrl}?title=${issueTitle}&body=${issueBody}`;
+
+  /* 7. Official Entry & Compare */
+  const urlEl = document.getElementById("d-url");
+  urlEl.href = p.url;
+  urlEl.textContent = zh ? `访问官网 (${p.domain}) ↗` : `Official (${p.domain}) ↗`;
+
+  const cmpBtn = document.getElementById("d-cmp-btn");
+  cmpBtn.textContent = inCmp ? (zh ? "✓ 已在对比" : "✓ Comparing") : (zh ? "+ 加入对比" : "+ Compare");
+  cmpBtn.classList.toggle("active", inCmp);
+  cmpBtn.onclick = () => toggleCompare(p.id);
+
+  if (opts.refreshDossier) {
+    const inner = aside.querySelector(".dossier-inner");
+    inner.classList.remove("refreshing");
+    void inner.offsetWidth;
+    inner.classList.add("refreshing");
+  }
 }
 
 function renderCompareTray() {
   const tray = document.getElementById("compare-tray");
-  tray.classList.toggle("visible", state.compareIds.length > 0);
-  document.getElementById("tray-count").textContent = `对比 ${state.compareIds.length}/4`;
+  tray.hidden = state.compareIds.length === 0;
+  document.getElementById("tray-count").textContent = `COMPARE ${state.compareIds.length}/4`;
   document.getElementById("tray-chips").innerHTML = state.compareIds.map(id => {
     const p = PRODUCTS.find(x => x.id === id);
     return `<button class="tray-chip" data-rm="${id}" type="button">${p.name} ×</button>`;
   }).join("");
-
   document.querySelectorAll("#tray-chips .tray-chip").forEach(btn => {
     btn.addEventListener("click", () => toggleCompare(btn.dataset.rm));
   });
@@ -425,165 +793,185 @@ function openCompareModal() {
   const rows = [
     { label: "品牌与版本", fn: p => `${p.brand} · ${p.version}` },
     { label: "工作模式象限", fn: p => qMap[p.quadrant] },
-    { label: "上市与服务状态", fn: p => `${p.statusLabelZh} / ${p.serviceLabelZh}` },
+    { label: "上市与服务", fn: p => `${p.statusLabelZh} / ${p.serviceLabelZh}` },
     { label: "佩戴形态", fn: p => p.formLabelZh },
     { label: "标称重量", fn: p => p.weightNoteZh },
     { label: "硬件标价（不含订阅）", fn: p => p.priceUSD != null ? `$${p.priceUSD} USD（${p.priceUSDTypeZh}）` : p.priceUSDTypeZh },
     { label: "订阅要求", fn: p => p.subscriptionZh },
-    { label: "它保存什么（原声策略）", fn: p => p.savesWhatZh },
+    { label: "它保存什么", fn: p => p.savesWhatZh },
     { label: "它在哪里回应", fn: p => p.respondsWhereZh },
-    { label: "证据来源与核实日", fn: p => `${p.evidenceLevel} (${p.verifiedAt})` },
-    { label: "官方入口", fn: p => `<a class="inline-link mono" href="${p.url}" target="_blank" rel="noopener noreferrer">${p.domain} ↗</a>` }
+    { label: "证据与核实日", fn: p => `${p.evidenceLevel} (${p.verifiedAt})` },
+    { label: "官方入口", fn: p => `<a class="text-link mono" href="${p.url}" target="_blank" rel="noopener noreferrer">${p.domain} ↗</a>` }
   ];
 
   document.getElementById("compare-table-wrap").innerHTML = `
-    <table>
+    <table class="atlas-table">
       <thead>
         <tr>
-          <th style="width:150px;">同口径字段</th>
+          <th style="width:148px;">同口径字段</th>
           ${list.map(p => `<th><strong>${p.name}</strong></th>`).join("")}
         </tr>
       </thead>
       <tbody>
         ${rows.map(r => `
           <tr>
-            <td style="color:var(--ink-muted);font-weight:500;">${r.label}</td>
+            <td style="color:var(--muted);font-weight:500;">${r.label}</td>
             ${list.map(p => `<td>${r.fn(p)}</td>`).join("")}
           </tr>
         `).join("")}
       </tbody>
     </table>
   `;
-  document.getElementById("compare-modal").classList.add("open");
+  document.getElementById("compare-modal").hidden = false;
 }
 
-function renderAll() {
-  const items = getFilteredProducts();
-  document.getElementById("scatter-market-wrap").style.display = state.view === "scatter" ? "flex" : "none";
+function renderAll(opts = {}) {
+  const matched = getFilteredProducts();
 
-  document.querySelectorAll(".view-tab").forEach(b => b.classList.toggle("active", b.dataset.view === state.view));
-  document.querySelectorAll("[data-fgroup]").forEach(group => {
-    const key = group.dataset.fgroup;
-    group.querySelectorAll(".chip").forEach(c => c.classList.toggle("active", c.dataset.val === state[key]));
-  });
-  document.querySelectorAll("[data-market]").forEach(c => c.classList.toggle("active", c.dataset.market === state.market));
-  const refsBtn = document.getElementById("btn-refs");
-  refsBtn.classList.toggle("active", state.includeRefs);
-  refsBtn.textContent = state.includeRefs ? "含非独立硬件参照：开" : "含非独立硬件参照：关";
+  document.querySelectorAll(".vtab").forEach(b => b.classList.toggle("active", b.dataset.view === state.view));
+  document.getElementById("scatter-market-wrap").hidden = state.view !== "scatter";
+  document.getElementById("form-legend").hidden = state.view === "list";
 
-  if (state.view === "mode") renderModeView(items);
-  else if (state.view === "scatter") renderScatterView(items);
-  else renderListView(items);
+  const selA = document.getElementById("sel-audio");
+  const selF = document.getElementById("sel-form");
+  const selS = document.getElementById("sel-status");
+  selA.value = state.audio; selA.classList.toggle("is-filtered", state.audio !== "all");
+  selF.value = state.form; selF.classList.toggle("is-filtered", state.form !== "all");
+  selS.value = state.status; selS.classList.toggle("is-filtered", state.status !== "all");
 
-  renderDossier(items);
+  document.getElementById("btn-refs").setAttribute("aria-pressed", String(state.includeRefs));
+  document.getElementById("btn-reset-filters").hidden = !hasActiveFilters();
+  document.querySelectorAll("[data-market]").forEach(b => b.classList.toggle("active", b.dataset.market === state.market));
+
+  if (opts.viewChanged) {
+    state.panX = 0; state.panY = 0; state.zoom = 1;
+    const sb = document.getElementById("stage-body");
+    sb.classList.remove("view-entering");
+    void sb.offsetWidth;
+    sb.classList.add("view-entering");
+  }
+
+  if (state.view === "mode") renderModeView(matched);
+  else if (state.view === "scatter") renderScatterView(matched);
+  else renderListView(matched);
+
+  renderDossier(opts);
   renderCompareTray();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   readUrlState();
+  if (state.selectedId) state.hasEntered = true;
   document.getElementById("search-input").value = state.query;
   renderAll();
+  requestAnimationFrame(() => document.body.classList.add("is-ready"));
 
-  document.querySelectorAll(".view-tab").forEach(btn => {
+  document.querySelectorAll(".vtab").forEach(btn => {
     btn.addEventListener("click", () => {
+      if (state.view === btn.dataset.view) return;
       state.view = btn.dataset.view;
-      playTone(580, 0.055, 0.02);
-      renderAll();
+      playTone("view");
+      renderAll({ viewChanged: true });
     });
   });
 
-  document.querySelectorAll("[data-fgroup] .chip").forEach(chip => {
-    chip.addEventListener("click", () => {
-      const key = chip.closest("[data-fgroup]").dataset.fgroup;
-      state[key] = chip.dataset.val;
-      playTone(520, 0.04, 0.018);
-      renderAll();
-    });
+  document.getElementById("sel-audio").addEventListener("change", e => { state.audio = e.target.value; playTone("tick"); renderAll(); });
+  document.getElementById("sel-form").addEventListener("change", e => { state.form = e.target.value; playTone("tick"); renderAll(); });
+  document.getElementById("sel-status").addEventListener("change", e => { state.status = e.target.value; playTone("tick"); renderAll(); });
+  document.getElementById("search-input").addEventListener("input", e => { state.query = e.target.value; renderAll(); });
+
+  document.getElementById("btn-refs").addEventListener("click", () => {
+    state.includeRefs = !state.includeRefs;
+    playTone("tick");
+    renderAll();
+  });
+
+  document.getElementById("btn-reset-filters").addEventListener("click", () => {
+    state.audio = "all"; state.form = "all"; state.status = "all"; state.query = "";
+    document.getElementById("search-input").value = "";
+    playTone("tick");
+    renderAll();
   });
 
   document.querySelectorAll("[data-market]").forEach(btn => {
     btn.addEventListener("click", () => {
       state.market = btn.dataset.market;
-      playTone(560, 0.045, 0.02);
+      playTone("tick");
       renderAll();
     });
   });
 
-  document.getElementById("btn-refs").addEventListener("click", () => {
-    state.includeRefs = !state.includeRefs;
-    playTone(540, 0.045, 0.02);
-    renderAll();
+  /* Disclosure toggle */
+  const toggleDisclosure = () => {
+    const dr = document.getElementById("disclosure-drawer");
+    dr.hidden = !dr.hidden;
+    document.getElementById("btn-disclosure").setAttribute("aria-expanded", String(!dr.hidden));
+  };
+  document.getElementById("btn-disclosure").addEventListener("click", toggleDisclosure);
+  document.getElementById("btn-disclosure-foot").addEventListener("click", () => {
+    document.getElementById("disclosure-drawer").hidden = false;
+    window.scrollTo({ top: 0, behavior: "smooth" });
   });
+  document.getElementById("btn-close-disclosure").addEventListener("click", toggleDisclosure);
 
-  document.getElementById("search-input").addEventListener("input", e => {
-    state.query = e.target.value;
-    renderAll();
-  });
-
+  /* Dossier stepper & close */
   const step = delta => {
     const list = getFilteredProducts();
     if (!list.length) return;
-    const idx = list.findIndex(p => p.id === state.selectedId);
+    const idx = state.selectedId ? list.findIndex(p => p.id === state.selectedId) : -1;
     const next = list[(idx + delta + list.length) % list.length];
-    selectProduct(next.id, false);
+    openProduct(next.id);
   };
   document.getElementById("btn-prev").addEventListener("click", () => step(-1));
   document.getElementById("btn-next").addEventListener("click", () => step(1));
+  document.getElementById("btn-close-dossier").addEventListener("click", closeDossier);
 
   document.addEventListener("keydown", e => {
-    if (e.target && ["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
+    if (e.target && ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
     if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
     else if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
-    else if (e.key === "Escape") document.getElementById("compare-modal").classList.remove("open");
+    else if (e.key === "Escape") {
+      const modal = document.getElementById("compare-modal");
+      if (!modal.hidden) modal.hidden = true;
+      else closeDossier();
+    } else if (e.key === "0" && (state.view === "mode" || state.view === "scatter")) {
+      state.zoom = 1; state.panX = 0; state.panY = 0; applyViewportTransform();
+    }
   });
 
+  /* Compare Modal */
   document.getElementById("btn-open-compare").addEventListener("click", openCompareModal);
-  document.getElementById("btn-clear-compare").addEventListener("click", () => {
-    state.compareIds = [];
-    renderAll();
-  });
-  document.getElementById("btn-close-compare").addEventListener("click", () => {
-    document.getElementById("compare-modal").classList.remove("open");
-  });
-  document.getElementById("compare-modal").addEventListener("click", e => {
-    if (e.target.id === "compare-modal") e.currentTarget.classList.remove("open");
-  });
+  document.getElementById("btn-clear-compare").addEventListener("click", () => { state.compareIds = []; renderAll(); });
+  document.getElementById("btn-close-compare").addEventListener("click", () => { document.getElementById("compare-modal").hidden = true; });
+  document.getElementById("compare-modal").addEventListener("click", e => { if (e.target.id === "compare-modal") e.currentTarget.hidden = true; });
 
+  /* Secondary Utilities */
   document.getElementById("btn-share").addEventListener("click", async () => {
     const url = buildShareUrl();
-    try {
-      await navigator.clipboard.writeText(url);
-      showToast("已复制当前筛选与对比链接");
-    } catch (_) {
-      window.history.replaceState({}, "", url);
-      showToast("已将当前状态写入地址栏");
-    }
-    playTone(660, 0.06, 0.024);
+    try { await navigator.clipboard.writeText(url); showToast("已复制当前筛选与视图链接"); }
+    catch (_) { window.history.replaceState({}, "", url); showToast("已将当前状态写入地址栏"); }
+    playTone("tick");
   });
 
   document.getElementById("btn-theme").addEventListener("click", e => {
     const dark = document.documentElement.getAttribute("data-theme") === "dark";
     document.documentElement.setAttribute("data-theme", dark ? "light" : "dark");
-    e.currentTarget.textContent = dark ? "Film Dark" : "Paper Light";
-    playTone(dark ? 620 : 440, 0.06, 0.02);
+    e.currentTarget.textContent = dark ? "Dark" : "Light";
+    playTone("view");
   });
 
   document.getElementById("btn-lang").addEventListener("click", e => {
     state.lang = state.lang === "zh" ? "en" : "zh";
     e.currentTarget.textContent = state.lang === "zh" ? "EN" : "中文";
     document.getElementById("hero-h1").textContent = state.lang === "zh" ? "看见不同的 AI 可穿戴。" : "See AI Wearables Clearly.";
-    document.getElementById("hero-sub").textContent = state.lang === "zh"
-      ? "按场景与工作模式发现产品，按有来源的数据理解差异，前往官网形成自己的判断。"
-      : "Discover products by work mode, compare sourced facts, and go straight to official brand sites.";
-    playTone(560, 0.05, 0.02);
+    playTone("tick");
     renderAll();
   });
 
   document.getElementById("btn-sound").addEventListener("click", e => {
     state.sound = !state.sound;
-    e.currentTarget.classList.toggle("sound-on", state.sound);
-    e.currentTarget.classList.toggle("active", state.sound);
-    e.currentTarget.querySelector(".sound-txt").textContent = state.sound ? "Sound · On" : "Sound · Off";
-    if (state.sound) playTone(660, 0.075, 0.03);
+    e.currentTarget.setAttribute("aria-pressed", String(state.sound));
+    e.currentTarget.textContent = state.sound ? "Sound On" : "Sound Off";
+    if (state.sound) playTone("compare");
   });
 });
